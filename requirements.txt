@@ -1,0 +1,5 @@
+python-telegram-bot>=21,<23
+anthropic>=2.18
+openpyxl>=3.1
+python-dotenv>=1.0
+tzdata>=2024.1
