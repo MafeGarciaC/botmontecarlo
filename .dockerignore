@@ -1,0 +1,6 @@
+.env
+data/
+respaldos/
+.git/
+tests/
+__pycache__/

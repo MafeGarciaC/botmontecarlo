@@ -1,0 +1,16 @@
+# Copiar a /etc/systemd/system/bot-deuda.service y ajustar User y rutas.
+[Unit]
+Description=Bot de Telegram - deuda con transferencias
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=botuser
+WorkingDirectory=/home/botuser/bot-deuda
+ExecStart=/home/botuser/bot-deuda/.venv/bin/python bot.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
