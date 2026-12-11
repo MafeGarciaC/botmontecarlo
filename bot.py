@@ -26,13 +26,13 @@ from telegram.ext import (
 
 from deuda.config import Config
 from deuda.db import DB
-from deuda.lector import ErrorLectura, LectorClaude, tipo_imagen
+from deuda.lector import ErrorLectura, crear_lector, tipo_imagen
 from deuda.servicio import Resultado, Servicio
 from deuda.util import ahora, parse_monto
 
 log = logging.getLogger("bot")
 
-LIMITE_IMAGEN = 5 * 1024 * 1024  # límite de la API de Claude por imagen
+LIMITE_IMAGEN = 5 * 1024 * 1024  # tope por imagen que aceptan Claude y Gemini sin problemas
 EXTENSIONES = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp"}
 
 AYUDA = """🤖 Bot de transferencias
@@ -59,7 +59,7 @@ class Bot:
         self.cfg = cfg
         self.db = DB(cfg.data_dir / "deuda.sqlite3")
         self.servicio = Servicio(self.db, cfg.data_dir, cfg.margen_defecto)
-        self.lector = LectorClaude(cfg.claude_model)
+        self.lector = crear_lector(cfg)
         self.dir_fotos = cfg.data_dir / "fotos"
         # Un solo bloqueo para todo lo que cambia datos: las fotos se procesan de a una.
         self.lock = asyncio.Lock()
@@ -363,7 +363,7 @@ def main():
     configurar_logs(cfg.data_dir)
     if not cfg.allowed_ids and not cfg.owner_ids:
         log.warning("ALLOWED_IDS está vacío: nadie podrá usar el bot (cada persona verá su ID).")
-    log.info("Iniciando bot con modelo %s", cfg.claude_model)
+    log.info("Iniciando bot: lector %s, modelo %s", cfg.lector, cfg.modelo)
     Bot(cfg).construir().run_polling(allowed_updates=Update.ALL_TYPES)
 
 

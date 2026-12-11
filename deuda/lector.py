@@ -1,12 +1,14 @@
-"""Lectura con Claude: fotos de comprobantes y texto libre de /nuevo."""
+"""Lectura de fotos de comprobantes y del texto libre de /nuevo (con Gemini o con Claude)."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
 import re
 
 import anthropic
+import httpx
 
 log = logging.getLogger(__name__)
 
@@ -192,6 +194,136 @@ class LectorClaude:
         return await self._pedir(
             [{"type": "text", "text": PROMPT_NUEVO + texto}], ESQUEMA_NUEVO
         )
+
+
+def _esquema_gemini(esquema: dict) -> dict:
+    """Convierte el JSON Schema de arriba al formato `responseSchema` de Gemini (OpenAPI)."""
+    if "anyOf" in esquema:
+        tipos = [s["type"] for s in esquema["anyOf"] if s.get("type") != "null"]
+        salida = _esquema_gemini({"type": tipos[0]})
+        salida["nullable"] = True
+        return salida
+    tipo = esquema["type"]
+    salida = {"type": tipo.upper()}
+    if tipo == "object":
+        salida["properties"] = {k: _esquema_gemini(v) for k, v in esquema["properties"].items()}
+        salida["required"] = list(esquema.get("required", []))
+        salida["propertyOrdering"] = list(esquema["properties"])
+    elif tipo == "array":
+        salida["items"] = _esquema_gemini(esquema["items"])
+    return salida
+
+
+class LectorGemini:
+    """Lectura con la API de Gemini (Google). Tiene plan gratis sin tarjeta."""
+
+    URL = "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+    REINTENTOS = 3
+
+    def __init__(self, modelo: str, api_key: str, cliente: httpx.AsyncClient | None = None):
+        self.modelo = modelo
+        self._api_key = api_key
+        self.cliente = cliente or httpx.AsyncClient(timeout=120)
+
+    async def _pedir(self, partes: list, esquema: dict) -> dict:
+        cuerpo = {
+            "contents": [{"role": "user", "parts": partes}],
+            "generationConfig": {
+                "temperature": 0,
+                "responseMimeType": "application/json",
+                "responseSchema": _esquema_gemini(esquema),
+            },
+        }
+        url = self.URL.format(modelo=self.modelo)
+        resp = None
+        for intento in range(self.REINTENTOS):
+            try:
+                resp = await self.cliente.post(
+                    url, json=cuerpo, headers={"x-goog-api-key": self._api_key}
+                )
+            except httpx.HTTPError as e:
+                if intento == self.REINTENTOS - 1:
+                    raise ErrorLectura("No hay conexión con la API de Gemini") from e
+                await asyncio.sleep(2 * (intento + 1))
+                continue
+            if resp.status_code == 429 or resp.status_code >= 500:
+                if intento < self.REINTENTOS - 1:
+                    await asyncio.sleep(5 * (intento + 1))
+                    continue
+            break
+
+        if resp.status_code != 200:
+            detalle = ""
+            try:
+                detalle = resp.json().get("error", {}).get("message", "")
+            except ValueError:
+                pass
+            log.warning("Gemini respondió %s: %s", resp.status_code, detalle[:200])
+            if resp.status_code in (400, 401, 403) and "key" in detalle.lower():
+                raise ErrorLectura("La clave de la API de Gemini no es válida")
+            if resp.status_code == 404:
+                raise ErrorLectura(f"El modelo {self.modelo} no existe en Gemini (revisa GEMINI_MODEL)")
+            if resp.status_code == 429:
+                raise ErrorLectura("Límite de uso gratis de Gemini, espera un minuto")
+            raise ErrorLectura(f"Error de la API de Gemini ({resp.status_code})")
+
+        try:
+            datos = resp.json()
+        except ValueError as e:
+            raise ErrorLectura("Respuesta de Gemini inválida") from e
+        bloqueo = (datos.get("promptFeedback") or {}).get("blockReason")
+        if bloqueo:
+            raise ErrorLectura(f"Gemini no procesó la imagen ({bloqueo})")
+        candidatos = datos.get("candidates") or []
+        if not candidatos:
+            raise ErrorLectura("Respuesta vacía de Gemini")
+        fin = candidatos[0].get("finishReason")
+        if fin == "MAX_TOKENS":
+            raise ErrorLectura("Respuesta incompleta de Gemini")
+        texto = "".join(
+            p.get("text", "")
+            for p in (candidatos[0].get("content") or {}).get("parts", [])
+            if not p.get("thought")
+        )
+        if not texto:
+            raise ErrorLectura(f"Gemini no devolvió texto ({fin})")
+        try:
+            resultado = _extraer_json(texto)
+        except (json.JSONDecodeError, ValueError) as e:
+            raise ErrorLectura("Respuesta de Gemini sin JSON válido") from e
+        if not isinstance(resultado, dict):
+            raise ErrorLectura("Respuesta de Gemini sin JSON válido")
+        for clave in esquema["properties"]:
+            resultado.setdefault(clave, None)
+        return resultado
+
+    async def leer_comprobante(self, imagen: bytes) -> dict:
+        tipo = _detectar_tipo(imagen)
+        if tipo is None:
+            raise ErrorLectura("Formato de imagen no soportado")
+        partes = [
+            {"inline_data": {"mime_type": tipo, "data": base64.standard_b64encode(imagen).decode("ascii")}},
+            {"text": PROMPT_COMPROBANTE},
+        ]
+        datos = await self._pedir(partes, ESQUEMA_COMPROBANTE)
+        log.info(
+            "Lectura: comprobante=%s legible=%s monto=%s",
+            datos.get("es_comprobante"), datos.get("legible"), datos.get("monto"),
+        )
+        return datos
+
+    async def interpretar_nuevo(self, texto: str) -> dict:
+        datos = await self._pedir([{"text": PROMPT_NUEVO + texto}], ESQUEMA_NUEVO)
+        if datos.get("cuentas") is None:
+            datos["cuentas"] = []
+        return datos
+
+
+def crear_lector(cfg):
+    """Devuelve el lector configurado en el .env (LECTOR=gemini o claude)."""
+    if cfg.lector == "gemini":
+        return LectorGemini(cfg.gemini_model, cfg.gemini_api_key)
+    return LectorClaude(cfg.claude_model)
 
 
 def tipo_imagen(datos: bytes) -> str | None:

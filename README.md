@@ -2,7 +2,7 @@
 
 El local le debe dinero a un vendedor. Los clientes del local le pagan con transferencia directa al vendedor, y cada transferencia baja lo que el local le debe. El personal le toma una **foto** a la pantalla del celular del cliente y se la manda a este bot. El bot:
 
-1. Lee la foto con Claude (inteligencia artificial con visión).
+1. Lee la foto con inteligencia artificial con visión: **Gemini** de Google (tiene plan gratis) o **Claude** de Anthropic (de pago).
 2. Revisa que sea legible, que no esté repetida y que la plata haya ido a la cuenta del vendedor.
 3. Si todo está bien, la registra y la descuenta de la deuda.
 4. Cuando la deuda está por terminar, avisa **"🛑 Deja de enviar transferencias"** y manda un Excel con todo el registro (también al dueño).
@@ -22,7 +22,9 @@ El local le debe dinero a un vendedor. Los clientes del local le pagan con trans
 - Un computador (Windows, Mac o Linux) o un servidor pequeño que esté **encendido todo el día**.
 - Python 3.11 o más nuevo ([python.org/downloads](https://www.python.org/downloads/)). En Windows marca la casilla **"Add Python to PATH"** al instalar.
 - Telegram en el celular del local y en el del dueño.
-- Una cuenta en Claude Console para la clave de la API (se paga por uso; cada foto cuesta muy poco).
+- Una clave de IA para leer las fotos. Elige una:
+  - **Gemini (gratis, recomendado para empezar):** solo necesitas una cuenta de Google. Ver paso 3A.
+  - **Claude (de pago por uso, cada foto cuesta muy poco):** ver paso 3B.
 
 ## 2. Crear el bot en Telegram (@BotFather)
 
@@ -32,11 +34,24 @@ El local le debe dinero a un vendedor. Los clientes del local le pagan con trans
 4. Te responde con un **token** parecido a `123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ`. **Cópialo y no lo compartas**: quien lo tenga controla el bot.
 5. (Opcional) Si lo van a usar en un grupo, dale permiso de administrador para que pueda borrar los mensajes que tienen la clave.
 
-## 3. Obtener la clave de la API de Claude
+## 3. Obtener la clave de la IA que lee las fotos
+
+### 3A. Gemini (gratis)
+
+1. Entra a [aistudio.google.com](https://aistudio.google.com) con tu cuenta de Google y acepta los términos.
+2. Haz clic en **Get API key** → **Create API key**. Copia la clave (empieza por `AIza`).
+3. En el `.env` ponla en `GEMINI_API_KEY` y deja `LECTOR=gemini`.
+
+> ⚠️ **Privacidad en el plan gratis:** Google puede usar lo que le envías (las fotos de los comprobantes, con nombres, cuentas y montos) para mejorar sus productos, y personas pueden revisarlo. Si eso no es aceptable, activa la facturación en Google AI Studio (plan de pago) o usa Claude.
+>
+> El plan gratis tiene un límite de solicitudes por minuto y por día; para un local alcanza de sobra. Si se pasa, el bot responde que hubo un error y pide reenviar la foto, sin descontar nada.
+
+### 3B. Claude (de pago)
 
 1. Entra a [console.anthropic.com](https://console.anthropic.com) y crea una cuenta.
 2. En **Billing** carga saldo (con unos pocos dólares alcanza para miles de fotos).
 3. Ve a **API Keys** → **Create Key**. Copia la clave (empieza por `sk-ant-`). Solo se muestra una vez.
+4. En el `.env` ponla en `ANTHROPIC_API_KEY` y cambia `LECTOR=claude`.
 
 ## 4. Descargar e instalar
 
@@ -63,7 +78,10 @@ Copia `.env.example` con el nombre `.env` y ábrelo con el Bloc de notas:
 | Variable | Qué poner |
 |---|---|
 | `TELEGRAM_TOKEN` | El token que te dio @BotFather |
-| `ANTHROPIC_API_KEY` | La clave de Claude (`sk-ant-...`) |
+| `LECTOR` | `gemini` (gratis) o `claude` (de pago) |
+| `GEMINI_API_KEY` | La clave de Gemini (`AIza...`), si usas Gemini |
+| `GEMINI_MODEL` | Déjalo en `gemini-flash-latest` |
+| `ANTHROPIC_API_KEY` | La clave de Claude (`sk-ant-...`), si usas Claude |
 | `CLAUDE_MODEL` | Déjalo en `claude-sonnet-5-5` |
 | `ALLOWED_IDS` | ID de Telegram del celular del local. Varios separados por coma |
 | `OWNER_IDS` | ID del dueño: recibe copia de alertas, rechazos y cada Excel. También puede usar el bot |
@@ -211,7 +229,7 @@ Para restaurar: descomprime el `.zip` y pon la carpeta `data/` en la carpeta del
 ## 10. Seguridad
 
 - `.env` tiene el token y las claves: **no lo compartas ni lo subas a internet** (ya está en `.gitignore`).
-- El bot no escribe en los logs el token, la clave de Claude ni la `CLAVE_ADMIN`.
+- El bot no escribe en los logs el token, las claves de Gemini o Claude ni la `CLAVE_ADMIN`.
 - Solo los IDs de `ALLOWED_IDS` y `OWNER_IDS` pueden usar el bot.
 - Si el celular del local se pierde: en @BotFather usa `/revoke` para cambiar el token, cambia `CLAVE_ADMIN` y actualiza `.env`.
 
@@ -234,10 +252,11 @@ Siempre se eligió la opción que **no descuenta de más**; lo dudoso queda en e
 11. **Numeración**: cada deuda numera sus registros desde #1. Los números de registros borrados no se reutilizan.
 12. **Corregir un `/nuevo` mal entendido**: no se permite abrir otro ciclo con uno abierto; se cierra con `/cerrar` (queda en el historial) y se vuelve a crear.
 13. **Espera**: se guarda en la base de datos (sobrevive a reinicios), una por chat. Cualquier foto nueva —incluso ilegible o con error— la descarta. `/cerrar` también la descarta.
-14. **Imágenes como archivo**: se aceptan JPG, PNG, GIF y WEBP de hasta 5 MB (límite de la API). HEIC (iPhone "como archivo") no se acepta: hay que mandarla como foto.
+14. **Imágenes como archivo**: se aceptan JPG, PNG, GIF y WEBP de hasta 5 MB. HEIC (iPhone "como archivo") no se acepta: hay que mandarla como foto.
 15. **Montos**: siempre enteros. Si la IA duda de un dígito debe marcar la foto como ilegible; nunca se adivina el monto.
-16. **Respaldo de la IA**: con modelos que lo permiten, si el modelo principal se niega a procesar una imagen, el servidor de Claude reintenta automáticamente con otro modelo. Si aun así falla, el bot pide reenviar la foto sin descontar nada.
-17. **Columnas extra en la base de datos**: `registros` tiene además `numero`, `nombre_destino`, `fecha_foto`, `hora_foto` (normalizadas para comparar repetidas) y `eliminado_por`. Hay una tabla `ajustes` para el turno.
+16. **Respaldo de la IA (solo Claude)**: con modelos que lo permiten, si el modelo principal se niega a procesar una imagen, el servidor de Claude reintenta automáticamente con otro modelo. Si aun así falla, el bot pide reenviar la foto sin descontar nada.
+17. **Gemini o Claude**: si no se pone `LECTOR`, se usa Gemini cuando solo está `GEMINI_API_KEY`, y Claude en los demás casos. Con Gemini se usa el mismo prompt y las mismas reglas, con temperatura 0 y respuesta JSON obligatoria; los errores temporales (límite por minuto, servidor ocupado) se reintentan hasta 3 veces antes de pedir reenviar la foto.
+18. **Columnas extra en la base de datos**: `registros` tiene además `numero`, `nombre_destino`, `fecha_foto`, `hora_foto` (normalizadas para comparar repetidas) y `eliminado_por`. Hay una tabla `ajustes` para el turno.
 
 ---
 
@@ -246,7 +265,7 @@ Siempre se eligió la opción que **no descuenta de más**; lo dudoso queda en e
 ```
 bot.py              # Telegram: comandos, fotos, permisos, avisos
 deuda/servicio.py   # Reglas del negocio (sin Telegram ni API)
-deuda/lector.py     # Llamadas a Claude (foto y texto de /nuevo)
+deuda/lector.py     # Lectura con Gemini o Claude (foto y texto de /nuevo)
 deuda/util.py       # Pesos, fechas en Bogotá, comparación de cuentas
 deuda/excel.py      # Generación del .xlsx
 deuda/db.py         # SQLite con bloqueo
@@ -261,4 +280,4 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Las pruebas no usan Telegram ni la API real: simulan lo que Claude leería de la foto.
+Las pruebas no usan Telegram ni las APIs reales: simulan lo que la IA leería de la foto.
